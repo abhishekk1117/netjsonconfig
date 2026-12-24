@@ -299,6 +299,70 @@ config wifi-iface 'wifi_wlan0'
                     "device and distinct VLAN IDs.",
                 )
 
+    def test_templates_keep_bridge_and_vlan_with_same_name(self):
+        template = {
+            "interfaces": [
+                {
+                    "type": "bridge",
+                    "stp": False,
+                    "bridge_members": ["cpwlan0", "cpwlan1"],
+                    "name": "br-wifi",
+                    "network": "wifi",
+                },
+                {
+                    "type": "wireless",
+                    "name": "cpwlan0",
+                    "wireless": {
+                        "network": ["wifi"],
+                        "mode": "access_point",
+                        "radio": "radio0",
+                        "ssid": "SSID HERE",
+                        "encryption": {"protocol": "none"},
+                        "wmm": True,
+                        "isolate": True,
+                        "macfilter": "disable",
+                        "maclist": [],
+                    },
+                },
+                {
+                    "type": "wireless",
+                    "name": "cpwlan1",
+                    "wireless": {
+                        "network": ["wifi"],
+                        "mode": "access_point",
+                        "radio": "radio1",
+                        "ssid": "SSID HERE",
+                        "encryption": {"protocol": "none"},
+                        "wmm": True,
+                        "isolate": True,
+                        "macfilter": "disable",
+                        "maclist": [],
+                    },
+                },
+                {
+                    "type": "8021q",
+                    "name": "br-wifi",
+                    "disabled": False,
+                    "vid": 200,
+                    "ingress_qos_mapping": [],
+                    "egress_qos_mapping": [],
+                },
+            ]
+        }
+        config = {"interfaces": [{"name": "lan", "type": "ethernet"}]}
+        o = OpenWrt(config, templates=[template])
+        rendered = o.render()
+        self.assertEqual(
+            o.config["interfaces"],
+            template["interfaces"] + config["interfaces"],
+            "Merging a device config must keep both the bridge and 8021q VLAN "
+            "sharing the same name.",
+        )
+        self.assertIn("config device 'device_wifi'", rendered)
+        self.assertIn("config interface 'wifi'", rendered)
+        self.assertIn("config device 'device_br_wifi_200'", rendered)
+        self.assertIn("config interface 'vlan_br_wifi_200'", rendered)
+
     def test_file_inclusion(self):
         o = OpenWrt(
             {
