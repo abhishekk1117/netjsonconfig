@@ -165,6 +165,21 @@ class BaseBackend(object):
                 return False
         return True
 
+    @format_checker.checks("ip_or_hostname", JsonSchemaError)
+    def _is_ip_or_hostname(value):
+        if not isinstance(value, str):
+            return True
+        try:
+            ipaddress.ip_address(value)
+            return True
+        except ValueError:
+            pass
+        # Reject invalid numeric IP-like values (e.g. "999.999.999.999")
+        # that would otherwise satisfy the relaxed hostname regex.
+        if all(part.isdigit() for part in value.split(".")):
+            return False
+        return BaseBackend._is_hostname(value)
+
     def validate(self):
         try:
             Draft4Validator(self.schema, format_checker=format_checker).validate(

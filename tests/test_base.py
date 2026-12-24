@@ -79,3 +79,35 @@ class TestBase(unittest.TestCase):
                 with self.assertRaises(ValidationError) as context:
                     b.validate()
                 self.assertIn("Invalid file path", context.exception.message)
+
+    def test_validate_dns_servers_valid(self):
+        valid_servers = [
+            "8.8.8.8",
+            "2001:4860:4860::8888",
+            "::1",
+            "dns.google",
+            "localhost",
+        ]
+        b = BaseBackendWithSchema({"dns_servers": valid_servers})
+        b.validate()
+
+    def test_validate_dns_servers_with_context(self):
+        b = BaseBackendWithSchema(
+            {"dns_servers": ["{{ dns }}"]}, context={"dns": "1.1.1.1"}
+        )
+        b.validate()
+
+    def test_validate_dns_servers_rejects_invalid(self):
+        invalid_servers = [
+            "hello world",
+            "999.999.999.999",
+            "1.2.3",
+            "",
+            "bad server!",
+        ]
+        for server in invalid_servers:
+            with self.subTest(server=server):
+                b = BaseBackendWithSchema({"dns_servers": [server]})
+                with self.assertRaises(ValidationError) as context:
+                    b.validate()
+                self.assertIn("is not a 'ip_or_hostname'", context.exception.message)
