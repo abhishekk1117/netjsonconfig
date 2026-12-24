@@ -730,6 +730,7 @@ schema = merge_config(
                                 "propertyOrder": 3,
                             },
                             "mac": interface_settings["mac"],
+                            "addresses": interface_settings["addresses"],
                         }
                     },
                     {"$ref": "#/definitions/base_interface_settings"},

@@ -62,6 +62,7 @@ class Interfaces(OpenWrtConverter):
     def to_intermediate_loop(self, block, result, index=None):
         uci_name = self._get_uci_name(block.get("network") or block["name"])
         address_list = self.__intermediate_addresses(block)
+        has_addresses = bool(block.get("addresses"))
         interface = self.__intermediate_interface(block, uci_name)
         self.__set_dsa_interface(interface)
         if self.dsa_interface:
@@ -81,6 +82,10 @@ class Interfaces(OpenWrtConverter):
                 uci_vlan_interfaces.append(uci_vlan_interface)
             for uci_interface in uci_vlan_interfaces:
                 result["network"].append(self.sorted_dict(uci_interface))
+        if block.get("type") == "vxlan" and has_addresses:
+            return self.__intermediate_vxlan_with_addresses(
+                result, uci_name, interface, address_list
+            )
         # create one or more "config interface" UCI blocks
         i = 1
         for address in address_list:
@@ -111,6 +116,49 @@ class Interfaces(OpenWrtConverter):
                 identifiers=[".name", ".type"],
             )
             i += 1
+        return result
+
+    def __intermediate_vxlan_with_addresses(
+        self, result, uci_name, interface, address_list
+    ):
+        # OpenWrt requires static/dynamic IPs on a separate alias interface
+        # referencing the VXLAN logical interface via "@<name>".
+        gateways = {
+            key: interface.pop(key) for key in ("gateway", "ip6gw") if key in interface
+        }
+        interface.pop("type", None)
+        result.setdefault("network", [])
+        result["network"].append(self.sorted_dict(interface))
+        used_names = set()
+        for address in address_list:
+            proto = address.get("proto", "static")
+            alias_name = f"{uci_name}_{proto}"
+            suffix = 2
+            while alias_name in used_names:
+                alias_name = f"{uci_name}_{proto}_{suffix}"
+                suffix += 1
+            used_names.add(alias_name)
+            uci_alias = {
+                ".type": "interface",
+                ".name": alias_name,
+                "ifname": f"@{uci_name}",
+                "proto": proto,
+            }
+            if proto == "static":
+                uci_alias.update(gateways)
+            uci_alias.update(
+                {
+                    "dns": self.__intermediate_dns_servers(uci_alias, address),
+                    "dns_search": self.__intermediate_dns_search(uci_alias, address),
+                }
+            )
+            address.pop("proto", None)
+            uci_alias.update(address)
+            result["network"] = merge_list(
+                result["network"],
+                [self.sorted_dict(uci_alias)],
+                identifiers=[".name", ".type"],
+            )
         return result
 
     def __intermediate_addresses(self, interface):
@@ -540,8 +588,32 @@ class Interfaces(OpenWrtConverter):
         result = self.__add_fallback_interfaces(result)
         # Parse remaining interfaces
         result = self.__process_blocks(result, remove_block, self.should_skip_block)
+        self.__merge_vxlan_alias_interfaces(result)
 
         return result
+
+    def __merge_vxlan_alias_interfaces(self, result):
+        interfaces = result.get("interfaces")
+        if not interfaces:
+            return
+        vxlan_by_name = {
+            iface.get("network") or self._get_uci_name(iface["name"]): iface
+            for iface in interfaces
+            if iface.get("type") == "vxlan"
+        }
+        if not vxlan_by_name:
+            return
+        merged = []
+        for iface in interfaces:
+            ref = iface.get("name", "")
+            if not ref.startswith("@"):
+                ref = iface.get("device", "")
+            target = vxlan_by_name.get(ref[1:]) if ref.startswith("@") else None
+            if target and iface.get("addresses"):
+                target.setdefault("addresses", []).extend(iface["addresses"])
+                continue
+            merged.append(iface)
+        result["interfaces"] = merged
 
     def __is_device_config(self, interface):
         """
